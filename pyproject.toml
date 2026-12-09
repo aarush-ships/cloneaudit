@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloneaudit"
+version = "0.1.0"
+description = "Zero-execution pre-open repository and Python startup-hook firewall"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "CloneAudit Contributors"}]
+keywords = ["security", "static-analysis", "vscode", "python", "pth", "supply-chain", "audit"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.scripts]
+cloneaudit = "cloneaudit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cloneaudit*"]
+
+[tool.setuptools.package-data]
+cloneaudit = ["ui/*.html"]
+
+[project.urls]
+Homepage = "https://github.com/aarush-ships/cloneaudit"
+Repository = "https://github.com/aarush-ships/cloneaudit"
+Issues = "https://github.com/aarush-ships/cloneaudit/issues"

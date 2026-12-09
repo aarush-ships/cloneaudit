@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CloneAudit Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23171715'/%3E%3Cpath d='M32 14 L48 20 V33 C48 43 41 49.5 32 52 C23 49.5 16 43 16 33 V20 Z' fill='none' stroke='%23F7F5F0' stroke-width='3.2' stroke-linejoin='round'/%3E%3Cpath d='M25 32.5 L30 37.5 L40 26.5' fill='none' stroke='%2360A5FA' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <style>
+/* hallmark: mode=build | direction=atelier-folio | job=inspect-and-quarantine-auto-execution-risks */
+/* critique: hierarchy=5 restraint=5 originality=5 craft=5 honesty=5 responsiveness=5 */
+/* waivers: none */
+
+:root {
+  --paper: #F7F5F0;
+  --surface: #FFFFFF;
+  --recessed: #EFECE4;
+  --ink: #171715;
+  --ink-muted: #57534E;
+  --line: #DDD8CE;
+  --line-strong: #C4BEB2;
+  --cobalt: #1D4ED8;
+  --cobalt-soft: #EFF4FF;
+  --cobalt-line: #BFDBFE;
+  --crit: #B91C1C;
+  --crit-soft: #FEF2F2;
+  --crit-line: #FECACA;
+  --high: #B45309;
+  --high-soft: #FEF3C7;
+  --high-line: #FDE68A;
+  --pass: #15803D;
+  --pass-soft: #ECFDF3;
+  --pass-line: #BBF7D0;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
+.topbar {
+  border-bottom: 1px solid var(--line);
+  background-color: var(--surface);
+}
+
+.topbar-inner {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+
+.brand svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.svg-ink { fill: var(--ink); }
+.svg-stroke-paper { fill: none; stroke: var(--paper); stroke-width: 3.2; stroke-linejoin: round; }
+.svg-stroke-accent { fill: none; stroke: var(--cobalt-line); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.svg-icon { width: 15px; height: 15px; display: inline-block; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background-color: var(--cobalt);
+  border-color: var(--cobalt);
+  color: var(--surface);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--ink);
+  border-color: var(--ink);
+}
+
+.btn-danger {
+  background-color: var(--crit-soft);
+  border-color: var(--crit-line);
+  color: var(--crit);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--crit);
+  border-color: var(--crit);
+  color: var(--surface);
+}
+
+.btn[aria-pressed="true"] {
+  background-color: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
+.shell {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: 24px;
+}
+
+.hero-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+
+.hero-strip h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-weight: 600;
+  margin: 0 0 6px 0;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.hero-sub {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  word-break: break-all;
+}
+
+.metrics-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.metric-pill {
+  padding: 8px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.metric-pill strong {
+  color: var(--ink);
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.verdict-bar {
+  margin-bottom: 16px;
+  padding: 11px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  font-size: 0.9rem;
+  font-weight: 500;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.verdict-safe {
+  border-color: var(--pass-line);
+  background-color: var(--pass-soft);
+  color: var(--pass);
+}
+
+.verdict-risk {
+  border-color: var(--crit-line);
+  background-color: var(--crit-soft);
+  color: var(--crit);
+}
+
+.status-banner {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--cobalt-line);
+  background-color: var(--cobalt-soft);
+  color: var(--ink);
+  font-size: 0.88rem;
+  display: none;
+}
+
+.status-banner.is-visible {
+  display: block;
+}
+
+.shortcuts-strip {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background-color: var(--recessed);
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  display: none;
+}
+
+.shortcuts-strip.is-visible {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+.controls-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.filter-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.search-input {
+  min-width: 240px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+}
+
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.pane {
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.pane-head {
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--recessed);
+  font-weight: 600;
+  font-size: 0.9rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.finding-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.finding-row {
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--surface);
+  padding: 13px 18px;
+  cursor: pointer;
+  display: block;
+  font-family: var(--font-body);
+  transition: background-color 120ms ease;
+}
+
+.finding-row:hover {
+  background-color: var(--paper);
+}
+
+.finding-row.is-selected {
+  background-color: var(--cobalt-soft);
+}
+
+.finding-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.finding-title {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.finding-path {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.badge-critical { background-color: var(--crit-soft); color: var(--crit); border-color: var(--crit-line); }
+.badge-high { background-color: var(--high-soft); color: var(--high); border-color: var(--high-line); }
+.badge-medium { background-color: var(--cobalt-soft); color: var(--cobalt); border-color: var(--cobalt-line); }
+.badge-allowlisted { background-color: var(--pass-soft); color: var(--pass); border-color: var(--pass-line); }
+
+.detail-body {
+  padding: 18px;
+}
+
+.detail-body h2 {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  margin: 0 0 8px 0;
+}
+
+.detail-meta {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  margin: 0 0 14px 0;
+  word-break: break-all;
+}
+
+.code-block {
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 8px 0 14px 0;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.quarantine-section {
+  margin-top: 24px;
+}
+
+.q-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.q-row:last-child {
+  border-bottom: none;
+}
+
+.empty-msg {
+  padding: 22px 18px;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .shell, .topbar-inner {
+    padding-inline: 16px;
+  }
+  .search-input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <rect x="4" y="4" width="56" height="56" rx="14" class="svg-ink"></rect>
+          <path d="M32 14 L48 20 V33 C48 43 41 49.5 32 52 C23 49.5 16 43 16 33 V20 Z" class="svg-stroke-paper"></path>
+          <path d="M25 32.5 L30 37.5 L40 26.5" class="svg-stroke-accent"></path>
+        </svg>
+        <span>CloneAudit Workbench</span>
+      </div>
+      <div class="toolbar">
+        <button class="btn" id="btn-rescan" type="button">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span>Rescan</span>
+        </button>
+        <button class="btn" id="btn-lock" type="button" aria-pressed="false">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <span id="lock-label">Read-only lock</span>
+        </button>
+        <button class="btn" id="btn-export-json" type="button">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3v5h5"/><path d="M18 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l6 6v10a2 2 0 0 1-2 2z"/></svg>
+          <span>Export JSON</span>
+        </button>
+        <button class="btn btn-primary" id="btn-export-md" type="button">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span>Export Markdown</span>
+        </button>
+        <button class="btn" id="btn-help" type="button" aria-expanded="false">Shortcuts</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="hero-strip">
+      <div>
+        <h1 id="repo-heading">Pre-Open Repo &amp; Python Hook Audit</h1>
+        <p class="hero-sub" id="repo-sub">Static zero-execution inspection of folder-open triggers, agent hooks, and Python .pth startup payloads.</p>
+      </div>
+      <div class="metrics-row">
+        <div class="metric-pill">Critical<strong id="count-critical">0</strong></div>
+        <div class="metric-pill">High<strong id="count-high">0</strong></div>
+        <div class="metric-pill">Quarantined<strong id="count-quarantined">0</strong></div>
+      </div>
+    </div>
+
+    <noscript>
+      <div class="verdict-bar">JavaScript is disabled. Run <code>cloneaudit scan .</code> in your terminal to inspect findings without a browser.</div>
+    </noscript>
+
+    <div class="verdict-bar" id="verdict-bar" aria-live="polite">Loading scan state...</div>
+    <div class="shortcuts-strip" id="shortcuts-strip">
+      <span><span class="kbd">/</span> Search</span>
+      <span><span class="kbd">j</span> / <span class="kbd">k</span> Next or previous finding</span>
+      <span><span class="kbd">l</span> Toggle read-only lock</span>
+      <span><span class="kbd">?</span> Toggle shortcuts</span>
+    </div>
+    <div class="status-banner" id="status-banner" role="status" aria-live="polite"></div>
+
+    <div class="controls-bar">
+      <div class="filter-pills" role="group" aria-label="Filter findings by severity">
+        <button class="btn" type="button" data-sev="all" aria-pressed="true">All findings</button>
+        <button class="btn" type="button" data-sev="critical" aria-pressed="false">Critical</button>
+        <button class="btn" type="button" data-sev="high" aria-pressed="false">High</button>
+        <button class="btn" type="button" data-sev="allowlisted" aria-pressed="false">Allowlisted</button>
+      </div>
+      <input class="search-input" id="search-input" type="search" placeholder="Filter findings (press /)" aria-label="Filter findings">
+    </div>
+
+    <section class="workbench">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Detected execution triggers</span>
+          <span id="visible-count">0 items</span>
+        </div>
+        <ul class="finding-list" id="finding-list"></ul>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <span>Trigger inspector &amp; safe decoder</span>
+        </div>
+        <div class="detail-body" id="detail-body">
+          <p class="empty-msg">Select a finding on the left to inspect its raw evidence, decoded payload preview, and quarantine controls.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane quarantine-section">
+      <div class="pane-head">
+        <span>Quarantine ledger (.cloneaudit-quarantine)</span>
+      </div>
+      <div id="quarantine-list">
+        <p class="empty-msg">No files quarantined yet.</p>
+      </div>
+    </section>
+  </main>
+
+  <script nonce="__CLONEAUDIT_NONCE__">
+    const TOKEN = "__CLONEAUDIT_TOKEN__";
+    let appState = { findings: [], quarantine: [], readonly: false, hard_readonly: false };
+    let activeSev = "all";
+    let selectedId = null;
+    let confirmQuarantineId = null;
+    let busy = false;
+
+    const banner = document.getElementById("status-banner");
+    const verdictEl = document.getElementById("verdict-bar");
+    const shortcutsEl = document.getElementById("shortcuts-strip");
+    const listEl = document.getElementById("finding-list");
+    const detailEl = document.getElementById("detail-body");
+    const qListEl = document.getElementById("quarantine-list");
+    const searchEl = document.getElementById("search-input");
+    const lockBtn = document.getElementById("btn-lock");
+    const lockLabel = document.getElementById("lock-label");
+    const rescanBtn = document.getElementById("btn-rescan");
+    const helpBtn = document.getElementById("btn-help");
+
+    function cap(s) {
+      return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+    }
+
+    function showBanner(msg) {
+      banner.textContent = msg;
+      banner.classList.add("is-visible");
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ "X-CloneAudit-Token": TOKEN }, opts.headers || {});
+      if (opts.body && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const ct = res.headers.get("Content-Type") || "";
+      if (!res.ok) {
+        let errText = "Request failed";
+        if (ct.includes("application/json")) {
+          const j = await res.json();
+          errText = j.error || errText;
+        }
+        throw new Error(errText);
+      }
+      return ct.includes("application/json") ? res.json() : res.text();
+    }
+
+    function filteredFindings() {
+      const q = (searchEl.value || "").trim().toLowerCase();
+      return (appState.findings || []).filter((f) => {
+        if (activeSev === "allowlisted" && !f.allowlisted) return false;
+        if (activeSev !== "all" && activeSev !== "allowlisted" && (f.allowlisted || f.severity !== activeSev)) return false;
+        if (q && !(f.title.toLowerCase().includes(q) || f.path.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))) return false;
+        return true;
+      });
+    }
+
+    function selectFinding(id, keepFocus) {
+      selectedId = id;
+      confirmQuarantineId = null;
+      listEl.querySelectorAll(".finding-row").forEach((btn) => {
+        const isSel = btn.dataset.id === id;
+        btn.classList.toggle("is-selected", isSel);
+        if (isSel && keepFocus) btn.focus();
+      });
+      const match = filteredFindings().find((f) => f.id === id) || null;
+      renderDetail(match);
+    }
+
+    function render() {
+      document.getElementById("repo-heading").textContent = appState.root_name ? "CloneAudit: " + appState.root_name : "Pre-Open Repo & Python Hook Audit";
+      document.getElementById("repo-sub").textContent = (appState.root || "") + " (scanned " + (appState.scanned_at || "-") + ")";
+      lockBtn.setAttribute("aria-pressed", appState.readonly ? "true" : "false");
+      lockBtn.disabled = Boolean(appState.hard_readonly);
+      lockLabel.textContent = appState.hard_readonly ? "Locked (CLI --readonly)" : (appState.readonly ? "Locked (read-only)" : "Read-only lock");
+
+      const crit = appState.findings.filter((f) => !f.allowlisted && f.severity === "critical").length;
+      const high = appState.findings.filter((f) => !f.allowlisted && f.severity === "high").length;
+      const qActive = (appState.quarantine || []).filter((r) => !r.restored).length;
+      document.getElementById("count-critical").textContent = String(crit);
+      document.getElementById("count-high").textContent = String(high);
+      document.getElementById("count-quarantined").textContent = String(qActive);
+
+      if (crit === 0 && high === 0) {
+        verdictEl.className = "verdict-bar verdict-safe";
+        verdictEl.textContent = "Safe to open in IDE: zero unallowlisted critical or high execution triggers detected.";
+      } else {
+        verdictEl.className = "verdict-bar verdict-risk";
+        verdictEl.textContent = "Review before opening: " + crit + " critical and " + high + " high auto-execution triggers detected.";
+      }
+
+      const items = filteredFindings();
+      document.getElementById("visible-count").textContent = items.length + " items";
+      listEl.replaceChildren();
+
+      if (!items.length) {
+        const li = document.createElement("li");
+        const p = document.createElement("p");
+        p.className = "empty-msg";
+        p.textContent = "No findings match the current filter.";
+        li.appendChild(p);
+        listEl.appendChild(li);
+        renderDetail(null);
+      } else {
+        if (!items.some((f) => f.id === selectedId)) {
+          selectedId = items[0].id;
+        }
+        items.forEach((f) => {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.dataset.id = f.id;
+          btn.className = "finding-row" + (f.id === selectedId ? " is-selected" : "");
+          btn.addEventListener("click", () => selectFinding(f.id, false));
+          const top = document.createElement("div");
+          top.className = "finding-top";
+          const t = document.createElement("span");
+          t.className = "finding-title";
+          t.textContent = f.title;
+          const b = document.createElement("span");
+          const cls = f.allowlisted ? "badge-allowlisted" : ("badge-" + f.severity);
+          b.className = "badge " + cls;
+          b.textContent = f.allowlisted ? "Allowlisted" : cap(f.severity);
+          top.append(t, b);
+          const pathEl = document.createElement("div");
+          pathEl.className = "finding-path";
+          pathEl.textContent = f.path;
+          btn.append(top, pathEl);
+          li.appendChild(btn);
+          listEl.appendChild(li);
+        });
+        renderDetail(items.find((f) => f.id === selectedId) || null);
+      }
+      renderQuarantine();
+    }
+
+    function renderDetail(f) {
+      detailEl.replaceChildren();
+      if (!f) {
+        const p = document.createElement("p");
+        p.className = "empty-msg";
+        p.textContent = "Select a finding on the left to inspect evidence and actions.";
+        detailEl.appendChild(p);
+        return;
+      }
+      const h = document.createElement("h2");
+      h.textContent = f.title;
+      const meta = document.createElement("p");
+      meta.className = "detail-meta";
+      meta.textContent = f.path + " (" + f.category + ", sha256 " + (f.sha256 ? f.sha256.slice(0, 12) : "none") + ")";
+      const sum = document.createElement("p");
+      sum.textContent = f.summary;
+
+      const evLabel = document.createElement("strong");
+      evLabel.textContent = "Raw evidence";
+      const evBox = document.createElement("pre");
+      evBox.className = "code-block";
+      evBox.textContent = f.evidence || "(none)";
+
+      detailEl.append(h, meta, sum, evLabel, evBox);
+
+      if (f.decoded_preview) {
+        const decLabel = document.createElement("strong");
+        decLabel.textContent = "Safe decoded payload preview (zero eval)";
+        const decBox = document.createElement("pre");
+        decBox.className = "code-block";
+        decBox.textContent = f.decoded_preview;
+        detailEl.append(decLabel, decBox);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "detail-actions";
+      const isArchive = f.path.includes("::");
+      const containerName = isArchive ? f.path.split("::")[0] : f.path;
+
+      if (f.quarantinable && !appState.readonly) {
+        const qBtn = document.createElement("button");
+        qBtn.type = "button";
+        qBtn.className = "btn btn-danger";
+        qBtn.disabled = busy;
+        const baseLabel = isArchive ? ("Quarantine archive (" + containerName + ")") : "Quarantine file";
+        qBtn.textContent = confirmQuarantineId === f.id ? "Confirm quarantine move" : baseLabel;
+        qBtn.addEventListener("click", async () => {
+          if (confirmQuarantineId !== f.id) {
+            confirmQuarantineId = f.id;
+            qBtn.textContent = "Confirm quarantine move";
+            return;
+          }
+          if (busy) return;
+          busy = true;
+          qBtn.disabled = true;
+          try {
+            const resp = await api("/api/quarantine", {
+              method: "POST",
+              body: JSON.stringify({ path: isArchive ? containerName : f.path, reason: f.title })
+            });
+            appState = resp.state;
+            confirmQuarantineId = null;
+            showBanner("Quarantined " + containerName);
+            render();
+          } catch (err) {
+            showBanner("Error: " + err.message);
+          } finally {
+            busy = false;
+            qBtn.disabled = false;
+          }
+        });
+        actions.appendChild(qBtn);
+      }
+
+      if (!f.allowlisted && !appState.readonly && f.quarantinable) {
+        const aBtn = document.createElement("button");
+        aBtn.type = "button";
+        aBtn.className = "btn";
+        aBtn.disabled = busy;
+        aBtn.textContent = "Approve & pin hash";
+        aBtn.addEventListener("click", async () => {
+          if (busy) return;
+          busy = true;
+          aBtn.disabled = true;
+          try {
+            const resp = await api("/api/allowlist", {
+              method: "POST",
+              body: JSON.stringify({ path: f.path, sha256: f.sha256 })
+            });
+            appState = resp.state;
+            showBanner("Allowlisted " + f.path + " by SHA-256 hash.");
+            render();
+          } catch (err) {
+            showBanner("Error: " + err.message);
+          } finally {
+            busy = false;
+            aBtn.disabled = false;
+          }
+        });
+        actions.appendChild(aBtn);
+      }
+
+      if (actions.children.length) {
+        detailEl.appendChild(actions);
+      }
+    }
+
+    function renderQuarantine() {
+      qListEl.replaceChildren();
+      const recs = (appState.quarantine || []).filter((r) => !r.restored);
+      if (!recs.length) {
+        const p = document.createElement("p");
+        p.className = "empty-msg";
+        p.textContent = "No active quarantined files.";
+        qListEl.appendChild(p);
+        return;
+      }
+      recs.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "q-row";
+        const info = document.createElement("div");
+        const pathEl = document.createElement("div");
+        pathEl.className = "finding-path";
+        pathEl.textContent = r.original_rel + " (id: " + r.id + ")";
+        const reasonEl = document.createElement("div");
+        reasonEl.textContent = r.reason;
+        info.append(pathEl, reasonEl);
+        row.appendChild(info);
+
+        if (!appState.readonly) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn";
+          btn.textContent = "Restore file";
+          btn.addEventListener("click", async () => {
+            if (busy) return;
+            busy = true;
+            btn.disabled = true;
+            try {
+              const resp = await api("/api/restore", {
+                method: "POST",
+                body: JSON.stringify({ id: r.id })
+              });
+              appState = resp.state;
+              showBanner("Restored " + r.original_rel);
+              render();
+            } catch (err) {
+              showBanner("Error: " + err.message);
+            } finally {
+              busy = false;
+              btn.disabled = false;
+            }
+          });
+          row.appendChild(btn);
+        }
+        qListEl.appendChild(row);
+      });
+    }
+
+    async function downloadExport(fmt, filename, mime) {
+      try {
+        const content = await api("/api/export?format=" + fmt);
+        const text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showBanner("Downloaded " + filename + ".");
+      } catch (err) {
+        showBanner("Error: " + err.message);
+      }
+    }
+
+    document.querySelectorAll("[data-sev]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSev = btn.getAttribute("data-sev");
+        document.querySelectorAll("[data-sev]").forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+        render();
+      });
+    });
+
+    searchEl.addEventListener("input", render);
+
+    rescanBtn.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      rescanBtn.disabled = true;
+      try {
+        appState = await api("/api/rescan", { method: "POST", body: "{}" });
+        showBanner("Disk rescan complete.");
+        render();
+      } catch (err) {
+        showBanner("Error: " + err.message);
+      } finally {
+        busy = false;
+        rescanBtn.disabled = false;
+      }
+    });
+
+    lockBtn.addEventListener("click", async () => {
+      if (appState.hard_readonly || busy) return;
+      busy = true;
+      try {
+        appState = await api("/api/toggle-lock", {
+          method: "POST",
+          body: JSON.stringify({ readonly: !appState.readonly })
+        });
+        showBanner(appState.readonly ? "Session locked (read-only)." : "Session unlocked.");
+        render();
+      } catch (err) {
+        showBanner("Error: " + err.message);
+      } finally {
+        busy = false;
+      }
+    });
+
+    document.getElementById("btn-export-md").addEventListener("click", () => downloadExport("md", "cloneaudit-report.md", "text/markdown;charset=utf-8"));
+    document.getElementById("btn-export-json").addEventListener("click", () => downloadExport("json", "cloneaudit-report.json", "application/json;charset=utf-8"));
+
+    helpBtn.addEventListener("click", () => {
+      const open = shortcutsEl.classList.toggle("is-visible");
+      helpBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = document.activeElement ? document.activeElement.tagName : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchEl.focus();
+      } else if (e.key === "l") {
+        lockBtn.click();
+      } else if (e.key === "?") {
+        helpBtn.click();
+      } else if (e.key === "j" || e.key === "k") {
+        const items = filteredFindings();
+        if (!items.length) return;
+        const idx = items.findIndex((f) => f.id === selectedId);
+        const nextIdx = e.key === "j" ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+        selectFinding(items[nextIdx].id, true);
+      }
+    });
+
+    api("/api/state").then((data) => {
+      appState = data;
+      render();
+    }).catch((err) => {
+      verdictEl.className = "verdict-bar verdict-risk";
+      verdictEl.textContent = "Unable to load scan state: " + err.message;
+      showBanner("Load error: " + err.message);
+    });
+  </script>
+</body>
+</html>
