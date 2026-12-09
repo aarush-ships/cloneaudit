@@ -1,3 +1,7 @@
+"""End-to-end tests. Each one builds a small hostile repo or archive in a temp dir
+and checks that the scanner, quarantine or server deals with it correctly.
+"""
+
 import base64
 import contextlib
 import io

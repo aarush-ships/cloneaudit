@@ -1,3 +1,10 @@
+"""Command-line entry point.
+
+Everything user-facing goes through here, and every string that came from a
+scanned repo is scrubbed before it hits the terminal or a report. A hostile
+repo shouldn't get to paint on your terminal just because we printed its config.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -13,18 +20,22 @@ from cloneaudit.quarantine import QuarantineError, allowlist_path, apply_allowli
 from cloneaudit.repo_scan import Finding, scan_repo
 
 SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+# CSI/OSC/single-char escapes - enough to stop colour tricks and title rewrites.
 _ANSI_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Same as above but keeps \n/\t, for multi-line evidence blocks.
 _CTRL_KEEP_NL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _MD_ESC_RE = re.compile(r"([\\`*_\[\]()#!<>])")
 SDIST_EXTS = (".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")
 
 
 def _safe_term(text: str) -> str:
+    """Drop ANSI escapes and control/BiDi chars so findings can't spoof terminal output."""
     return _CTRL_RE.sub(" ", _ANSI_RE.sub("", text))
 
 
 def _safe_stream_write(stream, text: str) -> None:
+    """Write text without crashing on consoles that can't encode it (looking at you, cp1252)."""
     enc = getattr(stream, "encoding", None) or "utf-8"
     stream.write(text.encode(enc, errors="replace").decode(enc, errors="replace"))
 
@@ -38,9 +49,11 @@ def _write_stderr(text: str) -> None:
 
 
 def _write_out_file(out_arg: str, text: str) -> None:
+    """Write a report to --out, refusing to follow a symlink planted at that path."""
     out_path = Path(out_arg)
     if out_path.is_symlink():
         raise QuarantineError(f"Refusing to overwrite symlink: {out_arg}")
+    # O_NOFOLLOW doesn't exist on Windows, hence the getattr.
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(out_path, flags, 0o644)
     with os.fdopen(fd, "wb") as fh:
@@ -48,20 +61,24 @@ def _write_out_file(out_arg: str, text: str) -> None:
 
 
 def _md_line(text: str) -> str:
+    """Single-line Markdown text with formatting characters escaped."""
     clean = re.sub(r"[\r\n]+", " ", _safe_term(text)).strip()
     return _MD_ESC_RE.sub(r"\\\1", clean)
 
 
 def _md_inline(text: str) -> str:
+    """Wrap text in an inline code span whose fence is longer than any backtick run inside it."""
     clean = re.sub(r"[\r\n]+", " ", _safe_term(text)).strip()
     runs = re.findall(r"`+", clean)
     fence = "`" * (max((len(r) for r in runs), default=0) + 1)
+    # CommonMark needs a space of padding when the content itself starts/ends with a backtick.
     if clean.startswith("`") or clean.endswith("`"):
         return f"{fence} {clean} {fence}"
     return f"{fence}{clean}{fence}"
 
 
 def _md_block(text: str) -> list[str]:
+    """Fenced block that the content can't break out of, however many backticks it has."""
     clean = _CTRL_KEEP_NL_RE.sub(" ", _ANSI_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n")))
     runs = re.findall(r"`{3,}", clean)
     fence = "`" * (max((len(r) for r in runs), default=2) + 1)
@@ -69,6 +86,7 @@ def _md_block(text: str) -> list[str]:
 
 
 def run_full_scan(root: Path) -> list[Finding]:
+    """Repo + Python-hook scan, allowlist applied, sorted worst-first (allowlisted items sink)."""
     root = root.resolve()
     findings = scan_repo(root) + scan_python_artifacts(root)
     apply_allowlist(root, findings)
@@ -77,6 +95,7 @@ def run_full_scan(root: Path) -> list[Finding]:
 
 
 def render_markdown_report(root: Path, findings: list[Finding]) -> str:
+    """Markdown report for --format md and the workbench export button."""
     active = [f for f in findings if not f.allowlisted]
     crit = sum(1 for f in active if f.severity == "critical")
     high = sum(1 for f in active if f.severity == "high")
@@ -108,6 +127,7 @@ def render_markdown_report(root: Path, findings: list[Finding]) -> str:
 
 
 def _format_findings(findings: list[Finding], fmt: str) -> str:
+    """Plain-text or JSON output for the scan/venv/wheel commands."""
     if fmt == "json":
         return json.dumps([f.to_dict() for f in findings], indent=2) + "\n"
     if not findings:
@@ -174,6 +194,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the CLI.
+
+    Exit codes: 0 = clean (or only warnings), 1 = critical/high findings,
+    2 = bad input or an operation we refused, 130 = Ctrl-C.
+    """
     parser = _build_parser()
     args = parser.parse_args(argv)
     if not args.cmd:
@@ -192,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 _write_out_file(args.out, out_text)
             else:
                 _write_stdout(out_text)
+            # Non-zero only for criticals/highs you haven't reviewed, so this works as a CI gate.
             return 1 if any(not f.allowlisted and f.severity in ("critical", "high") for f in findings) else 0
 
         if args.cmd == "venv":
@@ -246,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "ui":
+            # Imported lazily so plain `scan` never loads the HTTP stack.
             from cloneaudit.server import run_server
 
             if not (0 <= args.port <= 65535):
@@ -257,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             run_server(root, host=args.host, port=args.port, readonly=args.readonly)
             return 0
+    # e.g. `cloneaudit scan | head` - not an error worth shouting about.
     except BrokenPipeError:
         return 0
     except (QuarantineError, ValueError, OSError) as err:

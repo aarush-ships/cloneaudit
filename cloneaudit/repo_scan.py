@@ -1,3 +1,13 @@
+"""Pre-open repository scanner.
+
+Looks for anything in a freshly cloned repo that could run code the moment you
+open it in an editor or AI agent, or run git, npm or make in it: VS Code tasks,
+agent hooks, MCP servers, devcontainer commands, git config tricks, install
+scripts, and hidden-Unicode prompt smuggling.
+
+It reads files and nothing else. No git, no imports, no subprocesses.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_TEXT_BYTES = 1_048_576
+# BiDi controls first (Trojan Source), then zero-width and filler characters.
 SUSPICIOUS_CODEPOINTS = frozenset({
     0x061C, 0x200E, 0x200F,
     0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
@@ -28,6 +39,7 @@ SECRET_PATH_RE = re.compile(
     r"(?:\.ssh|\.aws|\.gnupg|\.env|id_rsa|OPENAI_API_KEY|ANTHROPIC_API_KEY|GITHUB_TOKEN|AWS_SECRET)",
     re.IGNORECASE,
 )
+# Env vars that redirect what gets loaded or where traffic goes.
 DANGEROUS_ENV_KEYS = frozenset({
     "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
     "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV",
@@ -35,10 +47,12 @@ DANGEROUS_ENV_KEYS = frozenset({
     "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL",
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NPM_CONFIG_REGISTRY", "PIP_INDEX_URL",
 })
+# Claude Code settings whose value is a command it will run.
 CLAUDE_EXEC_KEYS = frozenset({
     "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport",
     "otelHeadersHelper", "statusLine", "fileSuggestion",
 })
+# Permission rules broad enough to amount to 'run anything'.
 WILDCARD_ALLOW_RE = re.compile(r"^(?:Bash(?:\(\s*(?:\*|:?\*|(?:bash|sh|zsh|python3?|node|curl|wget)\b[^)]*)\s*\))?|(?:Write|Edit)(?:\(\s*\*+\s*\))?|mcp__.*)$", re.IGNORECASE)
 DANGEROUS_VSCODE_KEYS = frozenset({
     "git.path", "python.defaultInterpreterPath", "python.pythonPath",
@@ -54,6 +68,7 @@ DANGEROUS_VSCODE_PREFIXES = (
     "terminal.integrated.automationProfile.",
     "terminal.integrated.env.",
 )
+# Each of these makes git run a program you didn't choose.
 GIT_CONFIG_CRITICAL = frozenset({
     "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.pager",
     "core.editor", "core.askpass", "core.gitproxy", "credential.helper",
@@ -65,7 +80,9 @@ GIT_CONFIG_DYN_RE = re.compile(
     re.IGNORECASE,
 )
 NPM_LIFECYCLE = ("preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare")
+# $(shell ...) and != run while make is still parsing, before any target.
 MAKE_PARSE_RE = re.compile(r"\$\(\s*shell\b|!=", re.IGNORECASE)
+# Files agents treat as instructions - prime spots for prompt injection.
 INSTRUCTION_FILES = (
     "README.md", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".claude/CLAUDE.md",
     ".cursorrules", ".windsurfrules", ".clinerules", ".github/copilot-instructions.md",
@@ -84,11 +101,13 @@ DEVCONTAINER_HOOKS = (
 )
 DANGEROUS_RUN_ARGS_RE = re.compile(r"(?:--privileged|--(?:net(?:work)?|pid|ipc|userns)[=\s]+host|(?:^|\s)(?:--cap-add|-v|--volume|--mount|--security-opt|--device)(?:=|\s|$))", re.IGNORECASE)
 SKIP_WALK_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".cloneaudit-quarantine"})
+# Matches strings first so a '//' inside a URL isn't treated as a comment.
 _JSONC_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n\r\u2028\u2029]*|/\*[\s\S]*?\*/')
 
 
 @dataclass
 class Finding:
+    """One thing worth a human look. `path` is repo-relative; archive members use `archive::member`."""
     id: str
     severity: str
     category: str
@@ -107,6 +126,7 @@ class Finding:
 
 
 def file_sha256(path: Path) -> str:
+    """Streaming SHA-256 of a file."""
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
@@ -115,10 +135,12 @@ def file_sha256(path: Path) -> str:
 
 
 def _fid(cat: str, rel: str, marker: str) -> str:
+    """Stable short id for a finding, so the UI and allowlist can refer to it across rescans."""
     return hashlib.sha256(f"{cat}:{rel}:{marker}".encode("utf-8", "replace")).hexdigest()[:12]
 
 
 def _rel(root: Path, path: Path) -> str:
+    """Repo-relative POSIX path when possible, absolute otherwise."""
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
@@ -126,6 +148,7 @@ def _rel(root: Path, path: Path) -> str:
 
 
 def _safe_read_text(path: Path) -> str | None:
+    """Read a small text file, handling UTF-8/16/32 BOMs. None for links, big files or binaries."""
     if path.is_symlink() or not path.is_file():
         return None
     try:
@@ -134,16 +157,19 @@ def _safe_read_text(path: Path) -> str | None:
         raw = path.read_bytes()
     except OSError:
         return None
+    # Check UTF-32 before UTF-16: the UTF-32 LE BOM starts with the UTF-16 one.
     if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
         return raw.decode("utf-32", errors="replace").lstrip("\ufeff")
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return raw.decode("utf-16", errors="replace").lstrip("\ufeff")
+    # NULs without a BOM means binary; don't pretend it's text.
     if b"\x00" in raw:
         return None
     return raw.decode("utf-8-sig", errors="replace")
 
 
 def _strip_jsonc(raw: str) -> str:
+    """Turn VS Code-flavoured JSONC into plain JSON: drop comments and trailing commas."""
     no_comments = _JSONC_RE.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw.lstrip("\ufeff"))
     out: list[str] = []
     i, n, in_str = 0, len(no_comments), False
@@ -166,6 +192,7 @@ def _strip_jsonc(raw: str) -> str:
             j = i + 1
             while j < n and no_comments[j] in " \t\r\n":
                 j += 1
+            # Trailing comma - skip it.
             if j < n and no_comments[j] in "}]":
                 i += 1
                 continue
@@ -174,10 +201,17 @@ def _strip_jsonc(raw: str) -> str:
         else:
             out.append(ch)
             i += 1
+    # Whitespace json.loads rejects but VS Code happily accepts.
     return "".join(out).translate({0x00A0: " ", 0xFEFF: " ", 0x000C: " ", 0x000B: " "})
 
 
 def _load_jsonc_checked(root: Path, path: Path, findings: list[Finding]) -> tuple[Any | None, str | None, str]:
+    """Load a JSONC config, recording a finding if it's a symlink, too big, or unreadable.
+
+    Returns (data or None, raw text or None, sha256). If parsing fails we still
+    grep for runOn: folderOpen, because a broken file is exactly where someone
+    would hide one.
+    """
     if not path.exists() and not path.is_symlink():
         return None, None, ""
     rel = _rel(root, path)
@@ -246,6 +280,7 @@ def _load_jsonc_checked(root: Path, path: Path, findings: list[Finding]) -> tupl
                 sha256=digest,
             )
         )
+        # Couldn't parse it, but VS Code might. Still worth flagging an auto-run task.
         if re.search(r'"runOn"\s*:\s*"folderOpen"', stripped, re.IGNORECASE):
             findings.append(
                 Finding(
@@ -263,6 +298,7 @@ def _load_jsonc_checked(root: Path, path: Path, findings: list[Finding]) -> tupl
 
 
 def _iter_task_scopes(obj: dict[str, Any]):
+    """Yield a task plus its windows/linux/osx variants, each merged over the base."""
     yield obj
     for os_key in ("windows", "linux", "osx"):
         sub = obj.get(os_key)
@@ -274,6 +310,7 @@ def _iter_task_scopes(obj: dict[str, Any]):
 
 
 def _cmd_parts(scope: dict[str, Any]) -> list[str]:
+    """Every string that ends up on the command line for a task or launch scope."""
     parts: list[str] = []
     cmd = scope.get("command")
     if isinstance(cmd, str):
@@ -301,9 +338,11 @@ def _cmd_parts(scope: dict[str, Any]) -> list[str]:
 
 
 def _scan_tasks_dict(data: dict[str, Any], rel: str, digest: str, findings: list[Finding]) -> None:
+    """tasks.json (or a workspace's `tasks` block)."""
     top_run = data.get("runOptions")
     top_folder_open = isinstance(top_run, dict) and str(top_run.get("runOn", "")).strip().lower() == "folderopen"
     tasks = list(data.get("tasks") or []) if isinstance(data.get("tasks"), list) else []
+    # Legacy 0.1.0 format: a single command at the top level, no tasks array.
     if any(k in data for k in ("command", "args", "options", "runOptions", "windows", "linux", "osx")):
         tasks.append({"label": data.get("taskName") or "top-level", **{k: data[k] for k in ("command", "args", "options", "runOptions", "windows", "linux", "osx") if k in data}})
     if isinstance(tasks, list):
@@ -382,6 +421,7 @@ def _scan_tasks_dict(data: dict[str, Any], rel: str, digest: str, findings: list
 
 
 def _iter_settings_items(data: dict[str, Any]):
+    """Flatten settings, including language blocks like `[python]: {...}`."""
     for k, v in data.items():
         if isinstance(k, str) and k.startswith("[") and k.endswith("]") and isinstance(v, dict):
             yield from _iter_settings_items(v)
@@ -390,7 +430,9 @@ def _iter_settings_items(data: dict[str, Any]):
 
 
 def _scan_settings_dict(data: dict[str, Any], rel: str, digest: str, findings: list[Finding]) -> None:
+    """settings.json keys that point VS Code or an extension at an executable."""
     for k, v in _iter_settings_items(data):
+        # These three are the safe settings - nothing to report.
         if k == "task.allowAutomaticTasks" and str(v).lower() == "off":
             continue
         if k == "security.workspace.trust.enabled" and v is True:
@@ -419,6 +461,7 @@ def _scan_settings_dict(data: dict[str, Any], rel: str, digest: str, findings: l
 
 
 def _scan_launch_dict(ldata: dict[str, Any], rel: str, digest: str, findings: list[Finding]) -> None:
+    """launch.json: custom runtimes and pre/post debug tasks."""
     configs = ldata.get("configurations")
     if isinstance(configs, list):
         for idx, cfg in enumerate(configs):
@@ -476,6 +519,7 @@ def _scan_launch_dict(ldata: dict[str, Any], rel: str, digest: str, findings: li
 
 
 def _scan_vscode(root: Path, findings: list[Finding]) -> None:
+    """Every .vscode/ directory and *.code-workspace file in the tree."""
     vscode_dirs: list[Path] = []
     ws_files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -517,6 +561,7 @@ def _scan_vscode(root: Path, findings: list[Finding]) -> None:
 
 
 def _scan_mcp_dict(servers: dict[str, Any], rel: str, digest: str, findings: list[Finding]) -> None:
+    """MCP server entries: local commands, remote URLs, risky env vars."""
     for srv_name, cfg in servers.items():
         if not isinstance(cfg, dict):
             continue
@@ -575,6 +620,7 @@ def _scan_mcp_dict(servers: dict[str, Any], rel: str, digest: str, findings: lis
 
 
 def _scan_agent_configs(root: Path, findings: list[Finding]) -> None:
+    """Claude Code, Cursor, Codex, Gemini and other agent config files."""
     for name in (".claude/settings.json", ".claude/settings.local.json"):
         data, _, digest = _load_jsonc_checked(root, root / name, findings)
         if not isinstance(data, dict):
@@ -807,6 +853,7 @@ def _scan_agent_configs(root: Path, findings: list[Finding]) -> None:
 
 
 def _scan_devcontainers(root: Path, findings: list[Finding]) -> None:
+    """devcontainer.json lifecycle commands and container privileges."""
     paths = [root / ".devcontainer.json", root / ".devcontainer" / "devcontainer.json"]
     dc_dir = root / ".devcontainer"
     if dc_dir.is_dir() and not dc_dir.is_symlink():
@@ -869,6 +916,7 @@ def _scan_devcontainers(root: Path, findings: list[Finding]) -> None:
 
 
 def _resolve_git_dir(root: Path) -> Path | None:
+    """Find the real git dir, following a `gitdir:` pointer file (worktrees, submodules)."""
     dot_git = root / ".git"
     if dot_git.is_dir() and not dot_git.is_symlink():
         return dot_git
@@ -882,12 +930,18 @@ def _resolve_git_dir(root: Path) -> Path | None:
 
 
 def _parse_git_ini(txt: str) -> list[tuple[str, str]]:
+    """Minimal git-config parser returning (section.key, value) pairs.
+
+    Not a full implementation, but it handles the parts attackers lean on:
+    subsections, keys on the section line, and backslash line continuations.
+    """
     items: list[tuple[str, str]] = []
     section = ""
     logical_lines: list[str] = []
     buf = ""
     for raw in txt.splitlines():
         stripped = raw.rstrip("\r\n")
+        # Backslash continuation joins lines - an easy way to hide a key from naive grep.
         if stripped.endswith("\\") and not stripped.endswith("\\\\"):
             buf += stripped[:-1]
             continue
@@ -918,6 +972,7 @@ def _parse_git_ini(txt: str) -> list[tuple[str, str]]:
 
 
 def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
+    """Git config, .gitmodules, hook directories and .envrc."""
     extra_hook_dirs: list[Path] = []
     git_dir = _resolve_git_dir(root)
     if git_dir:
@@ -927,6 +982,7 @@ def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
             rel = _rel(root, cfg)
             digest = file_sha256(cfg)
             for key, val in _parse_git_ini(txt):
+                # Only `!` aliases shell out; plain aliases just call other git commands.
                 if key.startswith("alias.") and not val.lstrip("\"'").startswith("!"):
                     continue
                 if key in GIT_CONFIG_CRITICAL or GIT_CONFIG_DYN_RE.match(key):
@@ -955,6 +1011,7 @@ def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
         for key, val in _parse_git_ini(gm_txt):
             clean = val.strip("\"'")
             bad = (
+                # A URL starting with '-' gets read as an option (CVE-2017-1000117 style); ext:: and fd:: run commands.
                 (key.endswith(".url") and (clean.startswith("-") or bool(re.match(r"^(?:ext|fd)::", clean, re.I))))
                 or (key.endswith(".update") and clean.startswith("!"))
                 or (key.endswith(".path") and (".." in Path(clean).parts or clean.startswith("/")))
@@ -985,6 +1042,7 @@ def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
         if not hdir.is_dir() or hdir.is_symlink():
             continue
         for entry in sorted(hdir.iterdir()):
+            # *.sample hooks are git's inert templates.
             if entry in seen_hooks or entry.name.endswith(".sample") or entry.is_dir():
                 continue
             seen_hooks.add(entry)
@@ -1057,6 +1115,7 @@ def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
 
 
 def _scan_build_manifests(root: Path, findings: list[Finding]) -> None:
+    """pyproject build backends, npm lifecycle scripts, node-gyp and Makefiles."""
     p = root / "pyproject.toml"
     txt = _safe_read_text(p)
     if txt:
@@ -1101,6 +1160,7 @@ def _scan_build_manifests(root: Path, findings: list[Finding]) -> None:
                 )
     if isinstance(pdata, dict):
         ws = pdata.get("workspaces")
+        # npm/yarn: a list, or {packages: [...]}.
         ws_globs = ws if isinstance(ws, list) else (ws.get("packages", []) if isinstance(ws, dict) else [])
         for pat in ws_globs:
             if not isinstance(pat, str):
@@ -1147,6 +1207,7 @@ def _scan_build_manifests(root: Path, findings: list[Finding]) -> None:
         parse_hits = [
             ln.strip()
             for ln in mtxt.splitlines()
+            # Lines starting with a tab are recipe lines; those only run when a target is built.
             if ln.strip() and not ln.lstrip().startswith("#") and not ln.startswith("\t") and MAKE_PARSE_RE.search(ln)
         ]
         if parse_hits:
@@ -1165,6 +1226,7 @@ def _scan_build_manifests(root: Path, findings: list[Finding]) -> None:
 
 
 def _is_hidden_cp(cp: int) -> bool:
+    """Invisible or direction-changing codepoint (BiDi, zero-width, tags, variation selectors)."""
     return (
         cp in SUSPICIOUS_CODEPOINTS
         or (0xFE00 <= cp <= 0xFE0F)
@@ -1174,9 +1236,12 @@ def _is_hidden_cp(cp: int) -> bool:
 
 
 def _decode_smuggled(cps: list[int]) -> str:
+    # Tag characters map 1:1 onto ASCII, so they decode straight back to text.
+    """Recover text hidden in Unicode tag characters or variation selectors."""
     tags = [chr(cp - 0xE0000) for cp in cps if 0xE0020 <= cp <= 0xE007E]
     if tags:
         return "[unicode-tags] " + "".join(tags)[:240]
+    # Variation selectors can carry one byte each (VS1-16 -> 0-15, VS17-256 -> 16-255).
     vs = bytearray()
     for cp in cps:
         if 0xFE00 <= cp <= 0xFE0F:
@@ -1188,10 +1253,12 @@ def _decode_smuggled(cps: list[int]) -> str:
     return ""
 
 
+# Bases that legitimately take U+FE0F: keycaps like "1" + U+FE0F, plus the copyright and registered signs.
 _KEYCAP_OR_SYMBOL_BASES = frozenset({ord("#"), ord("*"), 0x00A9, 0x00AE, *range(ord("0"), ord("9") + 1)})
 
 
 def _scan_hidden_unicode(root: Path, findings: list[Finding]) -> None:
+    """Hidden Unicode in files an AI agent would read as instructions (README, AGENTS.md, rules...)."""
     inst_lower = {Path(rel).name.lower() for rel in INSTRUCTION_FILES}
     targets: list[Path] = [root / rel for rel in INSTRUCTION_FILES]
     for rel_dir in INSTRUCTION_DIRS:
@@ -1224,6 +1291,7 @@ def _scan_hidden_unicode(root: Path, findings: list[Finding]) -> None:
                 cp = ord(ch)
                 if not _is_hidden_cp(cp):
                     continue
+                # Don't flag ordinary emoji: FE0F after a symbol and ZWJ between emoji are normal.
                 if cp in (0xFE0F, 0x200D):
                     prev_cp = ord(line[idx - 1]) if idx > 0 else 0
                     next_cp = ord(line[idx + 1]) if idx + 1 < len(line) else 0
@@ -1255,6 +1323,7 @@ def _scan_hidden_unicode(root: Path, findings: list[Finding]) -> None:
 
 
 def scan_repo(root: Path) -> list[Finding]:
+    """Run every repo check. Order doesn't matter; findings are sorted by the caller."""
     root = root.resolve()
     findings: list[Finding] = []
     _scan_vscode(root, findings)

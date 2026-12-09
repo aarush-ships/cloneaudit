@@ -1,3 +1,11 @@
+"""Python startup hooks: .pth files, sitecustomize/usercustomize, and the
+wheels/sdists that ship them.
+
+These run on every interpreter start (pip included) without anyone importing
+anything, which makes them a favourite persistence trick. Nothing here imports
+or runs the code it inspects: it's bytes, `ast.parse` and bounded archive reads.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -17,6 +25,7 @@ from cloneaudit.repo_scan import Finding, _fid, file_sha256
 MAX_MEMBER_BYTES = 2_097_152
 MAX_ARCHIVE_BYTES = 16_777_216
 MAX_ARCHIVE_MEMBERS = 4000
+# Real wheels compress maybe 3-10x. 100x means someone is being creative.
 MAX_ZIP_RATIO = 100
 MAX_DECODED_CHARS = 1200
 
@@ -27,6 +36,7 @@ SENSITIVE_RE = re.compile(
     r"(?:\.ssh|\.aws|(?<![A-Za-z0-9_])\.env(?![A-Za-z0-9_])|OPENAI_API_KEY|ANTHROPIC_API_KEY|GITHUB_TOKEN|AWS_SECRET|keychain|keyring)",
     re.IGNORECASE,
 )
+# getattr is in here because getattr(__builtins__, 'ex'+'ec') is the oldest trick going.
 EXEC_FUNCS = frozenset({"exec", "eval", "compile", "__import__", "breakpoint", "getattr"})
 PROC_NET_MODS = frozenset({
     "subprocess", "urllib", "socket", "http", "ctypes", "shutil", "webbrowser",
@@ -57,6 +67,7 @@ SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", "target", "build",
 
 
 def _safe_zlib(raw: bytes) -> bytes:
+    """Try zlib, but never inflate past 64 KB. Used only for previews."""
     try:
         dec = zlib.decompressobj()
         return dec.decompress(raw, 65_536)
@@ -65,6 +76,7 @@ def _safe_zlib(raw: bytes) -> bytes:
 
 
 def _try_utf8(raw: bytes) -> str:
+    """Return the bytes as text if they look like readable text (raw or zlib'd), else ''."""
     if not raw or len(raw) > 262_144:
         return ""
     for cand in (raw, _safe_zlib(raw)):
@@ -81,9 +93,11 @@ def _try_utf8(raw: bytes) -> str:
 
 
 def safe_decode_preview(text: str) -> str:
+    """Decode a few base64/hex blobs so you can see what an obfuscated payload says."""
     previews: list[str] = []
     for match in B64_BLOB_RE.finditer(text):
         cleaned = re.sub(r"\s+", "", match.group(1))
+        # Short or misaligned strings are almost always just ordinary text.
         if len(cleaned) < 24 or len(cleaned) % 4 != 0:
             continue
         try:
@@ -110,6 +124,8 @@ def safe_decode_preview(text: str) -> str:
 
 
 def _fold_const_str(node: ast.AST, depth: int = 0) -> str | None:
+    # Bail on absurdly long chains instead of recursing forever.
+    """Fold 'ev' + 'al' style string concatenation back into one string."""
     if depth > 48:
         return None
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -122,6 +138,12 @@ def _fold_const_str(node: ast.AST, depth: int = 0) -> str | None:
 
 
 def _analyze_python_ast(raw_bytes: bytes) -> tuple[list[str], str]:
+    """Static look at Python source. Returns (sorted signal tags, decoded preview).
+
+    Resolves simple aliases (`import os as o`, `s = os.system`) so renamed calls
+    still show up. Signals look like `call:os.system`, `import:socket`,
+    `dynamic-exec:exec`, `obfuscated-payload`.
+    """
     signals: list[str] = []
     if b"\x00" in raw_bytes:
         signals.append("nul-byte-in-source")
@@ -153,6 +175,7 @@ def _analyze_python_ast(raw_bytes: bytes) -> tuple[list[str], str]:
             elif root == "builtins":
                 signals.append("dynamic-exec:builtins")
     for node in all_nodes:
+        # Second pass: `run = os.system` makes `run(...)` resolve to os.system.
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and isinstance(node.value.value, ast.Name):
             mod = aliases.get(node.value.value.id, node.value.value.id)
             for tgt in node.targets:
@@ -197,6 +220,7 @@ def _inspect_pth_bytes(
     quarantinable: bool,
     site_dir: Path | None = None,
 ) -> list[Finding]:
+    """Findings for a single .pth file's contents."""
     out: list[Finding] = []
     has_nul = b"\x00" in raw
     try:
@@ -204,6 +228,7 @@ def _inspect_pth_bytes(
     except UnicodeDecodeError:
         text = raw.decode("latin-1")
 
+    # CPython reads past the NUL; plenty of scanners stop at it.
     if has_nul:
         out.append(
             Finding(
@@ -224,8 +249,10 @@ def _inspect_pth_bytes(
         stripped = line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
+        # site.py executes any .pth line starting with 'import' + space/tab. Everything else is a path.
         if stripped.startswith(("import ", "import\t")):
             signals, decoded = _analyze_python_ast(stripped.encode("utf-8", errors="replace"))
+            # A ';' means more statements are smuggled onto the import line.
             sev = "critical" if (signals or ";" in stripped or "exec" in stripped or "base64" in stripped) else "high"
             out.append(
                 Finding(
@@ -263,6 +290,7 @@ def _inspect_pth_bytes(
 
 
 def _inspect_customize_bytes(rel_path: str, raw: bytes, digest: str, quarantinable: bool) -> Finding:
+    """One finding for a sitecustomize/usercustomize source file."""
     signals, decoded = _analyze_python_ast(raw)
     text = raw.decode("utf-8", errors="replace")
     return Finding(
@@ -281,6 +309,7 @@ def _inspect_customize_bytes(rel_path: str, raw: bytes, digest: str, quarantinab
 
 
 def _is_customize_member(norm: str) -> bool:
+    """Does this archive path name a sitecustomize/usercustomize module or package?"""
     parts = [p.lower() for p in norm.strip("/").split("/") if p]
     if not parts:
         return False
@@ -297,6 +326,7 @@ def _is_customize_member(norm: str) -> bool:
 
 
 def _extract_pth_modules(pth_text: str) -> set[str]:
+    """Module paths that a .pth file's import lines would load."""
     targets: set[str] = set()
     for line in pth_text.splitlines():
         st = line.lstrip()
@@ -320,6 +350,7 @@ def _extract_pth_modules(pth_text: str) -> set[str]:
 
 
 def _has_unsafe_archive_path(raw_name: str) -> bool:
+    """Absolute, drive-letter or `..` member names (zip-slip)."""
     norm = raw_name.replace("\\", "/")
     if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
         return True
@@ -327,6 +358,7 @@ def _has_unsafe_archive_path(raw_name: str) -> bool:
 
 
 def _find_customize_entries(directory: Path) -> list[Path]:
+    """sitecustomize/usercustomize files or packages sitting directly in `directory`."""
     hits: list[Path] = []
     if not directory.is_dir() or directory.is_symlink():
         return hits
@@ -354,6 +386,7 @@ def _find_customize_entries(directory: Path) -> list[Path]:
 
 
 def scan_site_packages(base_root: Path, site_dir: Path) -> list[Finding]:
+    """Audit one site-packages dir for .pth files and customize hooks."""
     findings: list[Finding] = []
     if site_dir.is_symlink() or not site_dir.is_dir():
         return findings
@@ -435,6 +468,7 @@ def scan_site_packages(base_root: Path, site_dir: Path) -> list[Finding]:
 
 
 def _site_dirs_under_env(env_root: Path) -> list[Path]:
+    """site-packages / dist-packages dirs inside a venv or conda env (Windows and POSIX layouts)."""
     found: list[Path] = []
     for rel in ("Lib/site-packages", "lib/site-packages", "lib64/site-packages", "lib/dist-packages"):
         p = env_root / rel
@@ -450,6 +484,7 @@ def _site_dirs_under_env(env_root: Path) -> list[Path]:
 
 
 def find_site_packages_dirs(root: Path, max_depth: int = 3) -> list[Path]:
+    """Find site-packages dirs at or below `root` (breadth-first, shallow)."""
     root = root.resolve()
     seen: set[Path] = set()
     out: list[Path] = []
@@ -460,6 +495,7 @@ def find_site_packages_dirs(root: Path, max_depth: int = 3) -> list[Path]:
             seen.add(r)
             out.append(p)
 
+    # Pointed straight at a site-packages dir? Scan it as-is.
     if root.name.lower() in ("site-packages", "dist-packages") or any(root.glob("*.pth")):
         _add(root)
     for d in _site_dirs_under_env(root):
@@ -490,17 +526,20 @@ def find_site_packages_dirs(root: Path, max_depth: int = 3) -> list[Path]:
 
 
 def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: int) -> tuple[bytes, bool]:
+    """Read at most `budget` bytes of a member. Returns (data, looked_like_a_bomb)."""
     limit = min(MAX_MEMBER_BYTES, budget)
     with zf.open(info, "r") as fh:
         data = fh.read(limit + 1)
     overflow = len(data) > limit
     if overflow:
         data = data[:limit]
+    # Ratio from real bytes read, not the header - header sizes can be spoofed.
     ratio_bomb = info.compress_size > 0 and len(data) > 65_536 and (len(data) / info.compress_size) > MAX_ZIP_RATIO
     return data, (overflow or ratio_bomb)
 
 
 def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]:
+    """Inspect a .whl without installing or extracting it."""
     findings: list[Finding] = []
     if wheel_path.is_symlink() or not wheel_path.is_file():
         return findings
@@ -532,6 +571,7 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
             )
             return findings
 
+        # Total bytes we're willing to read from this archive, across all members.
         budget = MAX_ARCHIVE_BYTES
         seen_names: set[str] = set()
         pth_targets: set[str] = set()
@@ -557,6 +597,7 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
                 )
             if info.is_dir():
                 continue
+            # Same name twice: zip tools disagree on which copy wins, which is the whole point of the trick.
             canon = posixpath.normpath(norm).lower()
             if canon in seen_names:
                 findings.append(
@@ -574,6 +615,7 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
                 )
             seen_names.add(canon)
             ratio_flagged = False
+            # Header-declared ratio. Cheap early warning; _read_zip_bounded checks the real bytes.
             if info.file_size > 1_000_000 and info.compress_size > 0 and (info.file_size / info.compress_size) > 100:
                 ratio_flagged = True
                 findings.append(
@@ -640,9 +682,11 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
                     findings.extend(_inspect_pth_bytes(display, raw, whl_digest, base_root is not None))
                 else:
                     findings.append(_inspect_customize_bytes(display, raw, whl_digest, base_root is not None))
+            # Regular modules wait until we know which ones the .pth files import.
             elif low.endswith(".py"):
                 deferred_py.append((info, norm))
 
+        # Second pass: package __init__s plus anything a .pth line imports.
         for info, norm in deferred_py:
             low = norm.lower()
             is_pth_mod = any(low.endswith(t) for t in pth_targets)
@@ -696,6 +740,7 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
 
 
 def scan_sdist(sdist_path: Path, base_root: Path | None = None) -> list[Finding]:
+    """Inspect a source tarball without extracting it or running setup.py."""
     findings: list[Finding] = []
     if sdist_path.is_symlink() or not sdist_path.is_file():
         return findings
@@ -743,6 +788,7 @@ def scan_sdist(sdist_path: Path, base_root: Path | None = None) -> list[Finding]
                         )
                     )
                     break
+                # Links in an sdist can point anywhere once extracted.
                 if member.issym() or member.islnk():
                     findings.append(
                         Finding(
@@ -757,6 +803,7 @@ def scan_sdist(sdist_path: Path, base_root: Path | None = None) -> list[Finding]
                             quarantinable=base_root is not None,
                         )
                     )
+                    # tarfile caches every member it has seen; clearing keeps memory flat on huge tarballs.
                     tf.members.clear()
                     continue
                 if not member.isfile():
@@ -812,6 +859,7 @@ def scan_sdist(sdist_path: Path, base_root: Path | None = None) -> list[Finding]
                                         )
                                     )
                                 bs = pdata.get("build-system") if isinstance(pdata, dict) else None
+                                # backend-path means the build backend is code inside this sdist - it runs on `pip install`.
                                 if isinstance(bs, dict) and bs.get("backend-path"):
                                     findings.append(
                                         Finding(
@@ -897,6 +945,7 @@ def scan_sdist(sdist_path: Path, base_root: Path | None = None) -> list[Finding]
 
 
 def scan_python_artifacts(root: Path) -> list[Finding]:
+    """Everything Python-related under a repo: loose hooks, bundled venvs, archives."""
     root = root.resolve()
     findings: list[Finding] = []
     for check_dir in (root, root / "src"):
@@ -943,6 +992,7 @@ def scan_python_artifacts(root: Path) -> list[Finding]:
     for sp in find_site_packages_dirs(root):
         findings.extend(scan_site_packages(root, sp))
 
+    # Shallow on purpose; deep globbing a big monorepo is slow and rarely finds anything new.
     for pat in ("*.whl", "*/*.whl", "*/*/*.whl", "*.tar.gz", "*/*.tar.gz", "*.tgz", "*/*.tgz"):
         for p in sorted(root.glob(pat)):
             if p.is_symlink() or not p.is_file() or ".cloneaudit-quarantine" in p.parts:
