@@ -915,18 +915,51 @@ def _scan_devcontainers(root: Path, findings: list[Finding]) -> None:
             _scan_settings_dict(cust["vscode"]["settings"], rel, digest, findings)
 
 
+def _read_gitdir_pointer(root: Path) -> Path | None:
+    """Target of a `.git` pointer file (`gitdir: <path>`), resolved; None if there isn't one."""
+    dot_git = root / ".git"
+    if not dot_git.is_file() or dot_git.is_symlink():
+        return None
+    txt = _safe_read_text(dot_git)
+    if not txt or not txt.strip().lower().startswith("gitdir:"):
+        return None
+    return (root / txt.split(":", 1)[1].strip()).resolve()
+
+
 def _resolve_git_dir(root: Path) -> Path | None:
-    """Find the real git dir, following a `gitdir:` pointer file (worktrees, submodules)."""
+    """Find the real git dir, following a `gitdir:` pointer file only when it stays inside `root`.
+
+    A pointer that leaves the repo (e.g. `gitdir: ../../elsewhere`) is never followed, so a
+    hostile clone cannot make us read config and hooks from an arbitrary directory.
+    """
     dot_git = root / ".git"
     if dot_git.is_dir() and not dot_git.is_symlink():
         return dot_git
-    if dot_git.is_file() and not dot_git.is_symlink():
-        txt = _safe_read_text(dot_git)
-        if txt and txt.strip().lower().startswith("gitdir:"):
-            target = (root / txt.split(":", 1)[1].strip()).resolve()
-            if target.is_dir():
-                return target
+    target = _read_gitdir_pointer(root)
+    if target is not None and target.is_dir() and target.is_relative_to(root.resolve()):
+        return target
     return None
+
+
+def _gitdir_escape_finding(root: Path) -> Finding | None:
+    target = _read_gitdir_pointer(root)
+    if target is None or target.is_relative_to(root.resolve()):
+        return None
+    dot_git = root / ".git"
+    return Finding(
+        id=_fid("git-gitdir-escape", ".git", str(target)),
+        severity="medium",
+        category="repo-autoexec",
+        title="`.git` gitdir: pointer leaves the repository",
+        path=".git",
+        summary=(
+            "The .git file points git at a directory outside this repo, so git would load config and hooks "
+            "from there. cloneaudit did not scan it. Worktrees and submodules do this legitimately; "
+            "a freshly cloned or downloaded repo should not."
+        ),
+        evidence=f"gitdir -> {target}"[:240],
+        sha256=file_sha256(dot_git),
+    )
 
 
 def _parse_git_ini(txt: str) -> list[tuple[str, str]]:
@@ -974,6 +1007,9 @@ def _parse_git_ini(txt: str) -> list[tuple[str, str]]:
 def _scan_git_and_shell(root: Path, findings: list[Finding]) -> None:
     """Git config, .gitmodules, hook directories and .envrc."""
     extra_hook_dirs: list[Path] = []
+    escape = _gitdir_escape_finding(root)
+    if escape is not None:
+        findings.append(escape)
     git_dir = _resolve_git_dir(root)
     if git_dir:
         cfg = git_dir / "config"

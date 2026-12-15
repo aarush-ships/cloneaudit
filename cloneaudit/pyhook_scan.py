@@ -693,6 +693,24 @@ def scan_wheel(wheel_path: Path, base_root: Path | None = None) -> list[Finding]
             if not (low.endswith("__init__.py") or is_pth_mod):
                 continue
             if budget <= 0:
+                if not budget_warned:
+                    budget_warned = True
+                    findings.append(
+                        Finding(
+                            id=_fid("whl-budget", rel_whl, "exhausted"),
+                            severity="high",
+                            category="wheel-archive",
+                            title="Wheel inspection byte budget exhausted",
+                            path=rel_whl,
+                            summary=(
+                                f"Wheel exceeded the {MAX_ARCHIVE_BYTES // 1_048_576} MB inspection budget before all "
+                                "package __init__ modules and .pth-imported modules were read; remaining modules were not inspected."
+                            ),
+                            evidence=f"stopped_at={norm}",
+                            sha256=whl_digest,
+                            quarantinable=base_root is not None,
+                        )
+                    )
                 break
             try:
                 raw, bomb = _read_zip_bounded(zf, info, budget)
