@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="CloneAudit logo">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#171715"/>
+  <path d="M32 14 L48 20 V33 C48 43 41 49.5 32 52 C23 49.5 16 43 16 33 V20 Z" fill="none" stroke="#F7F5F0" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M25 32.5 L30 37.5 L40 26.5" fill="none" stroke="#60A5FA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
